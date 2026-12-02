@@ -1,13 +1,13 @@
 {
     "gold": {},
     "goldPound": {
-        "price": 46361
+        "price": 45997
     },
     "goldOunce": {
-        "price": "3661 $"
+        "price": "3623 $"
     },
     "currencyRates": {
-        "USD": 54.0447
+        "USD": 54.182
     },
-    "lastUpdate": "2026-12-01T11:54:59.709Z"
+    "lastUpdate": "2026-12-02T10:09:31.858Z"
 }
