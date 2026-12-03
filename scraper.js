@@ -10,15 +10,15 @@ async function scrapePrices() {
     });
     const page = await browser.newPage();
     
-    // خطوة مهمة: إيهام جوجل أننا متصفح حقيقي
+    // إيهام جوجل أننا متصفح حقيقي
     await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36');
     
     const currencyRates = {};
 
     try {
-        // 1. سحب سعر الدولار من جوجل بدقة عالية
+        // 1. سحب سعر الدولار من جوجل - ده شغال عندك عادي فسيبناه زي ما هو
         console.log('Fetching USD Rate from Google...');
-        await page.goto('https://www.google.com/finance/quote/USD-EGP', { waitUntil: 'networkidle2' });
+        await page.goto('https://www.google.com/finance/quote/USD-EGP', { waitUntil: 'networkidle2', timeout: 30000 });
         
         const usdRate = await page.evaluate(() => {
             const el = document.querySelector('[data-last-price]');
@@ -48,49 +48,52 @@ async function scrapePrices() {
         currencyRates['USD'] = usdRate;
         console.log(`Successfully fetched USD: ${usdRate}`);
 
-        // 2. سحب أسعار الذهب من eDahab
+        // 2. سحب أسعار الذهب من eDahab - ده الجزء اللي اتصلح
         console.log('Fetching Gold Prices from eDahab...');
-        await page.goto('https://edahabapp.com/', { waitUntil: 'networkidle2' });
+        await page.goto('https://edahabapp.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await new Promise(r => setTimeout(r, 4000)); // استنى الجدول يحمل
         
         const data = await page.evaluate(() => {
             const result = { gold: {}, goldPound: 0, ounceUSD: 0 };
+            const text = document.body.innerText || '';
+            const lines = text.split('\n');
+
             const roundTo5 = (num) => Math.round(num / 5) * 5;
-            const getOnlyNumber = (text) => {
-                if (!text) return 0;
-                const match = text.replace(/,/g, '').match(/\d+(\.\d+)?/);
-                return match ? parseFloat(match[0]) : 0;
-            };
 
-            // سحب العيارات من الكروت
-            document.querySelectorAll('.price-item').forEach(item => {
-                const label = item.innerText || '';
-                const priceTags = item.querySelectorAll('.number-font');
-                
-                // الإصلاح: التحقق من النص الكامل للعيار بدقة لتجنب التداخل مع أسعار العملات (مثل الريال 14.28)
-                // نستخدم Regex للتأكد أن الرقم 14 أو 18 أو 21 أو 24 يسبقه كلمة "عيار"
-                if (priceTags.length >= 1) {
-                    const sell = getOnlyNumber(priceTags[0].innerText);
-                    const buy = priceTags[1] ? getOnlyNumber(priceTags[1].innerText) : (sell - 20);
-                    
-                    if (/عيار\s*24/.test(label) && !label.includes('2024')) result.gold['24'] = { sell, buy };
-                    else if (/عيار\s*21/.test(label)) result.gold['21'] = { sell, buy };
-                    else if (/عيار\s*18/.test(label)) result.gold['18'] = { sell, buy };
-                    else if (/عيار\s*14/.test(label)) result.gold['14'] = { sell, buy };
+            // سحب العيارات من الجدول بالنص مش بالكلاسات
+            // السطر بيكون زي: "24 عيار 24" وبعده البيع والشراء
+            lines.forEach((line, i) => {
+                const karatMatch = line.match(/عيار\s*(24|21|18|14)/);
+                if (karatMatch) {
+                    const karat = karatMatch[1];
+                    // خد 3 سطور مع بعض عشان البيع والشراء
+                    const chunk = lines.slice(i, i + 3).join(' ');
+                    // دور على ارقام زي 6,583
+                    const numbers = chunk.match(/\d{1,3}(,\d{3})+/g);
+                    if (numbers && numbers.length >= 2) {
+                        const sell = parseFloat(numbers[0].replace(/,/g, ''));
+                        const buy = parseFloat(numbers[1].replace(/,/g, ''));
+                        // تأكد انه سعر دهب مش سنة ولا حاجة
+                        if (sell > 1000 && sell < 20000) {
+                            result.gold[karat] = { sell, buy };
+                        }
+                    }
                 }
             });
 
-            // سحب الجنيه الذهب والأوقية
-            document.querySelectorAll('.number-font, span, div').forEach(el => {
-                const text = el.innerText || '';
-                if (text.includes('الجنيه الذهب') && result.goldPound === 0) {
-                    const val = getOnlyNumber(text);
-                    if (val > 10000) result.goldPound = val;
-                }
-                if ((text.includes('الأوقية') || text.includes('أونصة')) && result.ounceUSD === 0) {
-                    const val = getOnlyNumber(text);
-                    if (val > 1000 && val < 10000) result.ounceUSD = val;
-                }
-            });
+            // سحب الجنيه الذهب
+            const poundMatch = text.match(/الجنيه الذهب[\s\S]{0,60}?(\d{1,3}(,\d{3})+)/);
+            if (poundMatch) {
+                const val = parseFloat(poundMatch[1].replace(/,/g, ''));
+                if (val > 10000) result.goldPound = val;
+            }
+
+            // سحب الأوقية
+            const ounceMatch = text.match(/الأوقية[\s\S]{0,60}?(\d{3,4})/);
+            if (ounceMatch) {
+                const val = parseFloat(ounceMatch[1]);
+                if (val > 1000 && val < 10000) result.ounceUSD = val;
+            }
 
             // حسابات احتياطية في حال نقص عيار
             if (result.gold['21'] && result.gold['21'].sell > 0) {
@@ -98,7 +101,6 @@ async function scrapePrices() {
                 const b21 = result.gold['21'].buy;
                 if (!result.gold['24']) result.gold['24'] = { sell: s21 * 24/21, buy: b21 * 24/21 };
                 if (!result.gold['18']) result.gold['18'] = { sell: s21 * 18/21, buy: b21 * 18/21 };
-                // حساب عيار 14 احتياطياً لو لم يتم سحبه
                 if (!result.gold['14']) result.gold['14'] = { sell: s21 * 14/21, buy: b21 * 14/21 };
                 
                 if (result.goldPound === 0) result.goldPound = s21 * 8;
@@ -113,10 +115,12 @@ async function scrapePrices() {
             return result;
         });
 
+        console.log('Gold Data:', data);
+
         // تنسيق الأوقية
         const finalOunce = data.ounceUSD > 0 ? `${data.ounceUSD} $` : "0 $";
 
-        // 3. حفظ البيانات في الملف
+        // 3. حفظ البيانات في الملف - زي ما هو بالظبط
         const finalData = {
             gold: data.gold,
             goldPound: { price: data.goldPound },
