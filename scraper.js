@@ -16,7 +16,7 @@ async function scrapePrices() {
     const currencyRates = {};
 
     try {
-        // 1. سحب سعر الدولار من جوجل - ده شغال عندك عادي فسيبناه زي ما هو
+        // 1. سحب سعر الدولار من جوجل
         console.log('Fetching USD Rate from Google...');
         await page.goto('https://www.google.com/finance/quote/USD-EGP', { waitUntil: 'networkidle2', timeout: 30000 });
         
@@ -48,7 +48,7 @@ async function scrapePrices() {
         currencyRates['USD'] = usdRate;
         console.log(`Successfully fetched USD: ${usdRate}`);
 
-        // 2. سحب أسعار الذهب من eDahab - ده الجزء اللي اتصلح
+        // 2. سحب أسعار الذهب من eDahab
         console.log('Fetching Gold Prices from eDahab...');
         await page.goto('https://edahabapp.com/', { waitUntil: 'domcontentloaded', timeout: 30000 });
         await new Promise(r => setTimeout(r, 4000)); // استنى الجدول يحمل
@@ -61,19 +61,15 @@ async function scrapePrices() {
             const roundTo5 = (num) => Math.round(num / 5) * 5;
 
             // سحب العيارات من الجدول بالنص مش بالكلاسات
-            // السطر بيكون زي: "24 عيار 24" وبعده البيع والشراء
             lines.forEach((line, i) => {
                 const karatMatch = line.match(/عيار\s*(24|21|18|14)/);
                 if (karatMatch) {
                     const karat = karatMatch[1];
-                    // خد 3 سطور مع بعض عشان البيع والشراء
                     const chunk = lines.slice(i, i + 3).join(' ');
-                    // دور على ارقام زي 6,583
                     const numbers = chunk.match(/\d{1,3}(,\d{3})+/g);
                     if (numbers && numbers.length >= 2) {
                         const sell = parseFloat(numbers[0].replace(/,/g, ''));
                         const buy = parseFloat(numbers[1].replace(/,/g, ''));
-                        // تأكد انه سعر دهب مش سنة ولا حاجة
                         if (sell > 1000 && sell < 20000) {
                             result.gold[karat] = { sell, buy };
                         }
@@ -88,11 +84,24 @@ async function scrapePrices() {
                 if (val > 10000) result.goldPound = val;
             }
 
-            // سحب الأوقية
-            const ounceMatch = text.match(/الأوقية[\s\S]{0,60}?(\d{3,4})/);
+            // سحب الأوقية - اتصلح عشان يقرا الفاصلة زي 3,642
+            const ounceMatch = text.match(/الأوقية[\s\S]{0,80}?(\d{1,3}(,\d{3})+)/);
             if (ounceMatch) {
-                const val = parseFloat(ounceMatch[1]);
+                const val = parseFloat(ounceMatch[1].replace(/,/g, ''));
                 if (val > 1000 && val < 10000) result.ounceUSD = val;
+            }
+
+            // لو لسه 0، جرب طريقة تانية من أي سطر فيه كلمة الأوقية
+            if (result.ounceUSD === 0) {
+                for (let line of lines) {
+                    if (line.includes('الأوقية')) {
+                        const m = line.match(/(\d{1,3}(,\d{3})+)/);
+                        if (m) {
+                            const v = parseFloat(m[1].replace(/,/g, ''));
+                            if (v > 1000 && v < 10000) { result.ounceUSD = v; break; }
+                        }
+                    }
+                }
             }
 
             // حسابات احتياطية في حال نقص عيار
@@ -120,7 +129,7 @@ async function scrapePrices() {
         // تنسيق الأوقية
         const finalOunce = data.ounceUSD > 0 ? `${data.ounceUSD} $` : "0 $";
 
-        // 3. حفظ البيانات في الملف - زي ما هو بالظبط
+        // 3. حفظ البيانات في الملف
         const finalData = {
             gold: data.gold,
             goldPound: { price: data.goldPound },
